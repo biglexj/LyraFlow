@@ -1,0 +1,11 @@
+pub mod about;
+pub mod app;
+pub mod dialogs;
+pub mod history_view;
+pub mod home;
+pub mod icons;
+pub mod nav;
+pub mod settings;
+pub mod text_input;
+pub mod theme;
+pub mod widgets;

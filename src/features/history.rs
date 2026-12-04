@@ -1,5 +1,6 @@
 //! Repositorio persistente de historial de transcripciones con retención configurable.
 
+use crate::features::providers::WHISPER_LOCAL_PROVIDER;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -26,6 +27,34 @@ impl TranscriptionHistoryEntry {
             &self.refined_text
         }
     }
+
+    pub fn whisper_text(&self) -> Option<&str> {
+        (self.provider_name == WHISPER_LOCAL_PROVIDER && !self.raw_transcript.trim().is_empty())
+            .then_some(self.raw_transcript.as_str())
+    }
+}
+
+pub fn refined_copy(
+    entries: &[TranscriptionHistoryEntry],
+    source_id: &str,
+    provider: &str,
+    refined_text: String,
+    timestamp_ms: u64,
+) -> Option<TranscriptionHistoryEntry> {
+    let source = entries.iter().find(|entry| entry.id == source_id)?;
+    let raw_transcript = source.whisper_text()?.to_owned();
+    let mut id = format!("refined-{timestamp_ms}-{source_id}");
+    while entries.iter().any(|entry| entry.id == id) {
+        id.push('-');
+    }
+    Some(TranscriptionHistoryEntry {
+        id,
+        timestamp_ms,
+        raw_transcript,
+        refined_text,
+        provider_name: format!("Refinado con {provider}"),
+        audio_duration_ms: source.audio_duration_ms,
+    })
 }
 
 fn history_path_for(win_name: &str, unix_name: &str) -> Option<PathBuf> {
@@ -47,7 +76,8 @@ fn history_path_for(win_name: &str, unix_name: &str) -> Option<PathBuf> {
 }
 
 pub fn default_history_path() -> Option<PathBuf> {
-    history_path_for("LyraFlow", "lyraflow")
+    let (win_name, unix_name) = crate::platform::single_instance::data_dir_names();
+    history_path_for(win_name, unix_name)
 }
 
 fn legacy_history_path() -> Option<PathBuf> {
@@ -67,7 +97,8 @@ pub fn load_history(retention_hours: u64) -> Vec<TranscriptionHistoryEntry> {
     {
         return load_history_from(&path, retention_hours, now_millis());
     }
-    if let Some(legacy_path) = legacy_history_path()
+    if !crate::platform::single_instance::is_dev_mode()
+        && let Some(legacy_path) = legacy_history_path()
         && legacy_path.is_file()
     {
         return load_history_from(&legacy_path, retention_hours, now_millis());
@@ -157,6 +188,40 @@ mod tests {
     fn temp_history(label: &str) -> PathBuf {
         let ts = now_millis();
         std::env::temp_dir().join(format!("lyra-history-{label}-{ts}.json"))
+    }
+
+    #[test]
+    fn saves_refinement_as_a_separate_entry_from_saved_whisper_text() {
+        let path = temp_history("refinement");
+        let now = 100 * 3_600_000;
+        let original: TranscriptionHistoryEntry = serde_json::from_value(serde_json::json!({
+            "id": "whisper-1",
+            "timestampMs": now - 1000,
+            "rawTranscript": "hola el jueves perdón el viernes",
+            "refinedText": "Hola, el jueves, perdón, el viernes.",
+            "providerName": "Whisper local",
+            "audioDurationMs": 420
+        }))
+        .unwrap();
+        let refined = refined_copy(
+            std::slice::from_ref(&original),
+            &original.id,
+            "Gemini",
+            "Hola, el viernes.".into(),
+            now,
+        )
+        .unwrap();
+        assert_ne!(refined.id, original.id);
+        assert_eq!(refined.raw_transcript, original.raw_transcript);
+        assert_eq!(refined.provider_name, "Refinado con Gemini");
+        assert_eq!(refined.display_text(), "Hola, el viernes.");
+        assert!(refined.whisper_text().is_none());
+
+        persist_history_to(&path, &[original.clone(), refined.clone()]).unwrap();
+        let loaded = load_history_from(&path, 24, now);
+        assert_eq!(loaded, vec![refined, original]);
+        assert!(refined_copy(&loaded[..1], "whisper-1", "Gemini", "Texto".into(), now).is_none());
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]

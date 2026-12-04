@@ -162,7 +162,7 @@ if (-not $SkipBuild) {
 
 Assert-AppImageIdentity -Root $root
 
-$stagedFiles = (Get-ChildItem -LiteralPath $stagingDir -Recurse -File).Count
+$stagedFiles = @(Get-ChildItem -LiteralPath $stagingDir -Recurse -File).Count
 Write-Host "      $stagedFiles ficheros preparados en $stagingDir" -ForegroundColor Gray
 
 # --- 4. Compilacion del instalador -----------------------------------------

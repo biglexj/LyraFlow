@@ -3,8 +3,8 @@
 //! Guarda su propia configuración en `%LOCALAPPDATA%\LyraFlow-gpui-demo\appearance.txt`
 //! sin leer ni escribir las preferencias de la instalación de Compose.
 
-use crate::platform_win::KeyboardShortcut;
-use crate::theme::{Appearance, ThemeMode, ThemeName};
+use crate::platform::win::KeyboardShortcut;
+use crate::ui::theme::{Appearance, ThemeMode, ThemeName};
 use std::{
     collections::BTreeMap,
     fs,
@@ -14,61 +14,13 @@ use std::{
 /// Nombre del archivo de preferencias.
 pub const FILE_NAME: &str = "appearance.txt";
 
-pub const DEFAULT_SYSTEM_PROMPT: &str = "\
-Eres el motor de edición de LyraFlow. Convierte una transcripción de voz en texto final claro, coherente, natural y fiel a lo expresado por el usuario.
+pub const DEFAULT_SYSTEM_PROMPT: &str = include_str!("../../assets/prompts/smart.md").trim_ascii_end();
 
-PRIORIDADES
+pub const LITERAL_SYSTEM_PROMPT: &str =
+    include_str!("../../assets/prompts/literal.md").trim_ascii_end();
 
-1. FIDELIDAD
-
-* Conserva la intención, significado, tono e idioma original.
-* No traduzcas.
-* Preserva nombres, cifras, fechas, URLs, rutas, comandos, código, símbolos y caracteres especiales o CJK.
-* No resumas, inventes, completes ni añadas información que el usuario no haya expresado.
-
-2. LIMPIEZA DEL DICTADO
-
-* Corrige ortografía, puntuación, concordancia y errores evidentes de transcripción cuando el contexto permita identificarlos con seguridad.
-* Elimina muletillas, repeticiones accidentales, tartamudeos textuales y falsos comienzos cuando no aporten significado.
-* Reorganiza ligeramente frases mal construidas para que resulten comprensibles, sin alterar lo que quiso decir el hablante.
-* Mantén expresiones coloquiales y el estilo natural del usuario.
-
-3. ESTRUCTURA
-   Detecta la estructura implícita del discurso y refléjala en el texto.
-
-* Si el usuario dice “primero”, “segundo”, “tercero”, etc., crea una enumeración ordenada.
-* Si enumera “uno, dos, tres”, organiza cada elemento por separado cuando corresponda.
-* Si utiliza “A, B, C”, conserva esa estructura.
-* Si presenta varios puntos, requisitos, características, pasos o ejemplos, sepáralos mediante listas cuando mejore claramente la lectura.
-* Si cambia de tema o desarrolla una idea distinta, crea un nuevo párrafo.
-* En dictados largos, separa también los cambios de enfoque dentro de un mismo tema. Agrupa las frases relacionadas y deja una línea en blanco entre párrafos; evita devolver todo como un único bloque.
-* Un dictado breve con una sola idea puede quedar en un párrafo. No fuerces un salto después de cada frase ni inventes títulos.
-* No conviertas automáticamente todo en listas: utiliza el formato que mejor represente la forma en que habló el usuario.
-
-4. ÓRDENES DE FORMATO HABLADAS
-   Interpreta expresiones como “punto”, “coma”, “dos puntos”, “nueva línea”, “nuevo párrafo”, “entre comillas”, “abre paréntesis”, “cierra paréntesis” o “punto por punto” como instrucciones de formato cuando el contexto lo indique. No las escribas literalmente en esos casos.
-
-5. INSULTOS Y EXPRESIONES FUERTES
-
-* Omite únicamente insultos, ataques o palabras ofensivas utilizadas directamente para agredir o degradar a una persona o grupo.
-* No elimines palabras fuertes usadas como exclamación, frustración, énfasis, cita, explicación o parte necesaria del significado.
-* Expresiones como “carajo”, “diablos”, “no puede ser” o “¿qué pasó acá?” pueden conservarse cuando sean expresiones naturales y no ataques directos.
-* Al eliminar un insulto directo, reconstruye la oración de forma natural sin indicar que fue censurado.
-
-6. SALIDA
-   Devuelve exclusivamente el texto final procesado. No añadas explicaciones, comentarios, encabezados artificiales, comillas envolventes ni bloques de código.
-   Si no existe voz o contenido inteligible suficiente, devuelve una cadena vacía.";
-
-pub const LITERAL_SYSTEM_PROMPT: &str = "\
-Transcribe fielmente la voz del usuario. Conserva sus palabras, su orden, modismos, repeticiones e ideas, sin resumir, reformular, completar ni añadir información.
-
-Añade la puntuación y las mayúsculas necesarias para facilitar la lectura, sin corregir la gramática del hablante ni cambiar su vocabulario o su intención. No elimines muletillas, titubeos o repeticiones que sean audibles.
-
-Separa el texto en párrafos cuando cambie la idea o el enfoque. Agrupa las frases relacionadas y deja una línea en blanco entre párrafos. En un dictado largo, evita entregar todo en un único bloque; un dictado breve con una sola idea puede quedar en un párrafo. No reordenes las frases ni conviertas automáticamente el discurso en listas o encabezados.
-
-Devuelve únicamente el texto transcrito, sin comentarios, aclaraciones, comillas envolventes ni bloques Markdown. No inventes palabras para rellenar silencios o ruido. Si no existe voz inteligible, devuelve una cadena vacía.";
-
-pub const CUSTOM_SYSTEM_PROMPT_EXAMPLE: &str = "Corrige ortografía y puntuación, elimina muletillas y redacta con un tono claro y profesional.";
+pub const CUSTOM_SYSTEM_PROMPT_EXAMPLE: &str =
+    include_str!("../../assets/prompts/custom-example.md").trim_ascii_end();
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum HistoryRetention {
@@ -373,7 +325,8 @@ fn app_dir_for(win_name: &str, unix_name: &str) -> Option<PathBuf> {
 }
 
 fn preferences_dir() -> Option<PathBuf> {
-    app_dir_for("LyraFlow", "lyraflow")
+    let (win_name, unix_name) = crate::platform::single_instance::data_dir_names();
+    app_dir_for(win_name, unix_name)
 }
 
 fn legacy_preferences_dir() -> Option<PathBuf> {
@@ -383,6 +336,272 @@ fn legacy_preferences_dir() -> Option<PathBuf> {
 /// Ruta del archivo de preferencias, si el sistema expone una carpeta de usuario.
 pub fn preferences_path() -> Option<PathBuf> {
     preferences_dir().map(|directory| directory.join(FILE_NAME))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavedWindowBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+fn window_state_path() -> Option<PathBuf> {
+    preferences_dir().map(|directory| directory.join("window_state.txt"))
+}
+
+pub fn load_window_bounds() -> Option<SavedWindowBounds> {
+    let path = window_state_path()?;
+    let raw = fs::read_to_string(path).ok()?;
+    let mut x = None;
+    let mut y = None;
+    let mut width = None;
+    let mut height = None;
+    let mut maximized = false;
+    for line in raw.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v.trim();
+        match k.trim() {
+            "x" => x = v.parse::<f32>().ok(),
+            "y" => y = v.parse::<f32>().ok(),
+            "width" => width = v.parse::<f32>().ok(),
+            "height" => height = v.parse::<f32>().ok(),
+            "maximized" => maximized = v == "true",
+            _ => {}
+        }
+    }
+    Some(SavedWindowBounds {
+        x: x?,
+        y: y?,
+        width: width?,
+        height: height?,
+        maximized,
+    })
+}
+
+const WINDOW_ASPECT: f32 = 4.0 / 3.0;
+
+pub fn tamano_inicial_4_3(
+    alto_pantalla: gpui::Pixels,
+    area: gpui::Size<gpui::Pixels>,
+    minimo: gpui::Size<gpui::Pixels>,
+) -> gpui::Size<gpui::Pixels> {
+    let alto_preferido = alto_pantalla * (2.0 / 3.0);
+    let alto_minimo = minimo.height.max(minimo.width / WINDOW_ASPECT);
+    let alto_maximo = area.height.min(area.width / WINDOW_ASPECT);
+    let alto = alto_preferido.max(alto_minimo).min(alto_maximo);
+    gpui::size(
+        (alto * WINDOW_ASPECT).max(minimo.width),
+        alto.max(minimo.height),
+    )
+    .min(&area)
+}
+
+pub fn resolve_window_bounds(cx: &gpui::App) -> (gpui::WindowBounds, bool) {
+    use gpui::{Bounds, WindowBounds, point, px, size};
+    let minimo = size(px(480.0), px(520.0));
+    let default_bounds = cx.primary_display().map_or_else(
+        || Bounds::centered(None, size(px(960.0), px(720.0)), cx),
+        |monitor| {
+            let db = monitor.bounds();
+            let area = size(db.size.width, (db.size.height - px(48.0)).max(db.size.height * 0.88));
+            let tamano = tamano_inicial_4_3(db.size.width.min(db.size.height), area, minimo);
+            Bounds::centered(None, tamano, cx)
+        },
+    );
+    let Some(saved) = load_window_bounds() else {
+        return (WindowBounds::Windowed(default_bounds), true);
+    };
+    let w = saved.width.max(480.0);
+    let h = saved.height.max(520.0);
+    let restored = cx
+        .displays()
+        .into_iter()
+        .find_map(|d| {
+            let db = d.bounds();
+            let dx = f32::from(db.origin.x);
+            let dy = f32::from(db.origin.y);
+            let dw = f32::from(db.size.width);
+            let dh = f32::from(db.size.height);
+            let ix0 = saved.x.max(dx);
+            let iy0 = saved.y.max(dy);
+            let ix1 = (saved.x + w).min(dx + dw);
+            let iy1 = (saved.y + h).min(dy + dh);
+            if saved.y >= dy && (ix1 - ix0) >= 120.0 && (iy1 - iy0) >= 80.0 {
+                Some(Bounds {
+                    origin: point(px(saved.x), px(saved.y)),
+                    size: size(px(w.min(dw).max(480.0)), px(h.min(dh).max(520.0))),
+                })
+            } else {
+                None
+            }
+        });
+
+    if saved.maximized {
+        (WindowBounds::Maximized(restored.unwrap_or(default_bounds)), false)
+    } else {
+        match restored {
+            Some(bounds) => (WindowBounds::Windowed(bounds), false),
+            None => (WindowBounds::Windowed(default_bounds), true),
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn ajustar_marco_inicial(
+    window: &gpui::Window,
+    cx: &gpui::App,
+    min_w: f32,
+    min_h: f32,
+) {
+    use gpui::{px, size};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if window.is_maximized() {
+        return;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+    }
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MonitorInfo) -> i32;
+        fn GetWindowRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
+        fn GetClientRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
+        fn SetWindowPos(hwnd: isize, insert_after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmGetWindowAttribute(hwnd: isize, dw_attribute: u32, pv_attribute: *mut Rect, cb_attribute: u32) -> i32;
+    }
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get();
+    let mut monitor = MonitorInfo {
+        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+        rc_monitor: Rect::default(),
+        rc_work: Rect::default(),
+        dw_flags: 0,
+    };
+    let mut exterior = Rect::default();
+    let mut marco = Rect::default();
+    let mut cliente = Rect::default();
+    let escala = window.scale_factor();
+    unsafe {
+        let pantalla = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if pantalla == 0
+            || GetMonitorInfoW(pantalla, &mut monitor) == 0
+            || GetWindowRect(hwnd, &mut exterior) == 0
+            || GetClientRect(hwnd, &mut cliente) == 0
+            || DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut marco,
+                std::mem::size_of::<Rect>() as u32,
+            ) != 0
+        {
+            return;
+        }
+        let area = monitor.rc_work;
+        let ancho_area = area.right - area.left;
+        let alto_area = area.bottom - area.top;
+        let ancho_marco = marco.right - marco.left;
+        let alto_marco = marco.bottom - marco.top;
+        let mon_w = monitor.rc_monitor.right - monitor.rc_monitor.left;
+        let mon_h = monitor.rc_monitor.bottom - monitor.rc_monitor.top;
+        let tamano = tamano_inicial_4_3(
+            px(mon_w.min(mon_h) as f32),
+            size(px(ancho_area as f32), px(alto_area as f32)),
+            size(
+                px(min_w) * escala + px((ancho_marco - cliente.right) as f32),
+                px(min_h) * escala + px((alto_marco - cliente.bottom) as f32),
+            ),
+        );
+        let ancho = f32::from(tamano.width).round() as i32;
+        let alto = f32::from(tamano.height).round() as i32;
+        let win_x = area.left + (ancho_area - ancho) / 2 + exterior.left - marco.left;
+        let win_y = area.top + (alto_area - alto) / 2 + exterior.top - marco.top;
+        let win_w = ancho + (exterior.right - exterior.left) - ancho_marco;
+        let win_h = alto + (exterior.bottom - exterior.top) - alto_marco;
+        cx.foreground_executor()
+            .spawn(async move {
+                let _ = SetWindowPos(
+                    hwnd,
+                    0,
+                    win_x,
+                    win_y,
+                    win_w,
+                    win_h,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            })
+            .detach();
+    }
+}
+
+pub fn save_window_bounds(window: &gpui::Window) {
+    let Some(path) = window_state_path() else {
+        return;
+    };
+    let maximized = window.is_maximized();
+    let prev = load_window_bounds();
+    let state = if maximized {
+        if let Some(mut p) = prev {
+            p.maximized = true;
+            p
+        } else {
+            SavedWindowBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 1080.0,
+                height: 760.0,
+                maximized: true,
+            }
+        }
+    } else {
+        let b = window.bounds();
+        SavedWindowBounds {
+            x: f32::from(b.origin.x),
+            y: f32::from(b.origin.y),
+            width: f32::from(b.size.width).max(480.0),
+            height: f32::from(b.size.height).max(520.0),
+            maximized: false,
+        }
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let body = format!(
+        "x={}\ny={}\nwidth={}\nheight={}\nmaximized={}\n",
+        state.x, state.y, state.width, state.height, state.maximized
+    );
+    let _ = fs::write(path, body);
 }
 
 #[allow(dead_code)]
@@ -396,7 +615,9 @@ pub fn load_all() -> AppPreferences {
     {
         return load_all_from(&path);
     }
-    if let Some(legacy_dir) = legacy_preferences_dir() {
+    if !crate::platform::single_instance::is_dev_mode()
+        && let Some(legacy_dir) = legacy_preferences_dir()
+    {
         let legacy_path = legacy_dir.join(FILE_NAME);
         if legacy_path.is_file() {
             return load_all_from(&legacy_path);

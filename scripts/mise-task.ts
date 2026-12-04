@@ -59,6 +59,29 @@ export function taskCommand(action: string, args: string[]): string[] {
     throw new Error(`Acción desconocida: ${action}. Usa dev, build, check, test, release o publish.`);
 }
 
+async function stopWorkspaceDebugBinary(exePath: string): Promise<void> {
+    if (process.platform !== "win32") return;
+    const script = [
+        "$target = $env:LYRAFLOW_DEBUG_EXE",
+        "if (-not $target) { exit 0 }",
+        "$procs = Get-Process -Name 'LyraFlow' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target }",
+        "if ($procs) {",
+        "  $procs | Stop-Process -Force -ErrorAction SilentlyContinue",
+        "  $procs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue",
+        "}",
+    ].join("; ");
+    const cleaner = Bun.spawn(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        {
+            cwd: root,
+            env: { ...process.env, LYRAFLOW_DEBUG_EXE: exePath },
+            stdout: "ignore",
+            stderr: "ignore",
+        },
+    );
+    await cleaner.exited;
+}
+
 export async function main(args = Bun.argv.slice(2)): Promise<number> {
     const [action, ...rest] = args;
     if (!action || action === "--help" || rest.includes("--help")) {
@@ -92,6 +115,10 @@ export async function main(args = Bun.argv.slice(2)): Promise<number> {
     const cmd = taskCommand(action, rest);
     console.log(`${action} ${appName}\nDirectorio: ${root}\nComando: ${cmd.join(" ")}`);
     if (isPlan) return 0;
+
+    if (action === "dev") {
+        await stopWorkspaceDebugBinary(join(root, "target", "debug", `${appName}.exe`));
+    }
 
     const child = Bun.spawn(cmd, { cwd: root, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     return (await child.exited) ?? 1;

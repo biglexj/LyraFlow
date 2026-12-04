@@ -1,6 +1,19 @@
 # 🎙️✨ LyraFlow — Historial de Versiones
 
-📌 **Versión actual: `1.1.9` · Versión mínima requerida: `1.0.0`**
+📌 **Versión actual: `2.0.0` · Versión mínima requerida: `1.0.0`**
+
+## [2.0.0] - 2026-11-30
+
+LyraFlow v2.0.0 sustituye la aplicación de escritorio por una implementación nativa en **Rust (edición 2024) + GPUI 0.2.2**, optimizando rendimiento, tamaño de instalación y estabilidad en Windows:
+- **Arquitectura Nativa en Tres Capas (`features`, `platform`, `ui`)**: Organización modular con entrada en `src/main.rs`, captura WAV 16 kHz mono (`cpal` + `hound`), coordinador de dictado con reintentos/respaldo y clientes HTTPS (`zed-reqwest` con `rustls-tls`) para Gemini, OpenAI-compatible, MiniMax y Whisper local (`whisper.cpp`).
+- **Sistema de Temas Aurora y Clásico + Ventana Base `1080 × 760`**: Selector de identidad visual **Aurora** y **Clásico** con modos Automático, Claro y Oscuro, diálogo «Acerca de LyraFlow» con desenfoque modal (`modal_backdrop.rs`), persistencia de estado de ventana y medidas base alineadas al ecosistema.
+- **Residencia en Bandeja del Sistema con Modo Oscuro Windows 11**: Botón cerrar que oculta la ventana principal a la bandeja manteniendo activos los atajos globales, menú contextual adaptado automáticamente al tema Claro/Oscuro del sistema (`uxtheme.dll` + `DWMWA_USE_IMMERSIVE_DARK_MODE`) e instancia única por canal (`49281` estable / `49283` dev).
+- **Inicio Automático Silencioso (`--minimized`)**: Cuando arranca junto con Windows, la ventana nace oculta (`show: false`, `focus: false`) sin parpadeos y restaura correctamente sus dimensiones al abrir desde la bandeja o reactivar la instancia.
+- **Indicador Flotante Transparente (`DictationOverlay`)**: Barra compacta de 9 columnas animadas con transparencia por píxel (`UpdateLayeredWindow`), sin robar foco ni bloquear clics (`WS_EX_NOACTIVATE | WS_EX_TRANSPARENT`), con estados diferenciados para reposo, escucha reactiva al nivel del micrófono, transcripción y fallo de intento, más vigilante periódico `HWND_TOPMOST`.
+- **Aislamiento Total Entre `dev` y Versión Instalada**: Canal `dev` con carpeta `LyraFlow-Dev`, clave de inicio automático protegida, título `"LyraFlow (Dev)"` y clases Win32 independientes para no alterar ni sobrescribir la instalación estable.
+- **Refinamiento Bajo Demanda para Whisper y Drag & Drop Multimodal**: Botón **Refinar** en el resultado reciente y en el historial para mejorar transcripciones de Whisper local con el proveedor de IA configurado, junto con soporte para arrastrar audios o imágenes (OCR).
+- **Recuperación Automática de Atajos Globales**: Sondeo y re-registro automático cada 2 segundos en `WindowsGlobalShortcut` cuando otro proceso libera temporalmente la combinación ocupada.
+- **Preservación Histórica en `v-kmp`**: La edición anterior en Kotlin Multiplatform (`1.1.9`) queda archivada en la rama histórica `v-kmp`.
 
 ## [1.1.9] - 2026-11-03
 

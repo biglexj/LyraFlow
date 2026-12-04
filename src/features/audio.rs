@@ -53,7 +53,7 @@ impl Capture {
         let config: cpal::StreamConfig = supported.clone().into();
         let sample_rate = config.sample_rate.0;
         let channels = config.channels;
-        let directory = std::env::temp_dir().join("LyraFlow");
+        let directory = std::env::temp_dir().join(crate::platform::single_instance::data_dir_names().0);
         fs::create_dir_all(&directory)?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let path = directory.join(format!("dictado-{}-{timestamp}.wav", std::process::id()));
@@ -282,12 +282,15 @@ mod tests {
     }
 
     fn capture_fixture(samples: &[i16]) -> Capture {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static FIXTURE_SEQ: AtomicUsize = AtomicUsize::new(0);
+        let seq = FIXTURE_SEQ.fetch_add(1, Ordering::Relaxed);
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "lyra-gpui-test-{}-{timestamp}.wav",
+            "lyra-gpui-test-{}-{timestamp}-{seq}.wav",
             std::process::id()
         ));
         let spec = hound::WavSpec {

@@ -7,7 +7,7 @@ pub const APP_NAME: &str = "LyraFlow";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const LICENSE: &str = "MIT";
 pub const AUTHOR: &str = "biglexj";
-pub const LICENSE_TEXT: &str = include_str!("../LICENSE");
+pub const LICENSE_TEXT: &str = include_str!("../../LICENSE");
 pub const PLATFORM: &str = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
     "Windows 64-bit"
 } else if cfg!(target_os = "windows") {
@@ -20,7 +20,7 @@ pub const PLATFORM: &str = if cfg!(all(target_os = "windows", target_arch = "x86
 pub const DESCRIPTION: &str = "Dictado por voz fluido e inteligente integrado con IA multimodal.";
 pub const REPO_URL: &str = "https://github.com/biglexj/LyraFlow";
 pub const APP_PAGE_URL: &str = "https://biglexj.com/desarrollo/lyraflow";
-pub const THANKS: &str = "Gracias por usar LyraFlow. Es un proyecto de código abierto desarrollado por biglexj. Si te resulta útil, puedes apoyar su desarrollo continuo.";
+pub const THANKS: &str = "Gracias por usar LyraFlow. Puedes apoyar su desarrollo.";
 
 #[derive(Debug)]
 pub struct Link {
@@ -31,7 +31,7 @@ pub struct Link {
 /// Destinos oficiales de apoyo del ecosistema.
 pub const SUPPORT_LINKS: &[Link] = &[
     Link {
-        label: "Donaciones oficiales",
+        label: "Donaciones Oficiales",
         url: "https://www.biglexj.com/donaciones",
     },
     Link {

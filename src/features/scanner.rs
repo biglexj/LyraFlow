@@ -3,7 +3,7 @@
 //! No introduce listas fijas de modelos para Gemini ni para OpenAI-compatible:
 //! los modelos disponibles provienen exclusivamente del escaneo contra la API.
 
-use crate::preferences::AiProvider;
+use crate::platform::preferences::AiProvider;
 use serde::Deserialize;
 use std::time::Duration;
 

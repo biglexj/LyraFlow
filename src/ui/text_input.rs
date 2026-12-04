@@ -1,6 +1,6 @@
 //! Campo de texto editable ligero para GPUI 0.2.2 (claves API, endpoints, modelos y prompts).
 
-use crate::theme::Palette;
+use crate::ui::theme::Palette;
 use gpui::{
     App, ClickEvent, ClipboardItem, Context, FocusHandle, FontWeight, KeyDownEvent, Render,
     SharedString, Window, div, prelude::*, px, rgb,

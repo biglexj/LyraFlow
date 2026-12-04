@@ -297,10 +297,12 @@ impl KeyboardShortcut {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum HotkeySignal {
     ToggleRecord,
     CancelRecord,
+    #[cfg(target_os = "windows")]
+    StatusChanged { thread_id: u32, status: String },
 }
 
 #[cfg(target_os = "windows")]
@@ -322,7 +324,9 @@ impl WindowsGlobalShortcut {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
         };
-        use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMessageW, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, SetTimer, WM_HOTKEY, WM_TIMER,
+        };
 
         const PRIMARY_ID: i32 = 0x4C59;
         const CANCEL_ID: i32 = 0x4C5A;
@@ -332,6 +336,10 @@ impl WindowsGlobalShortcut {
             .name("lyraflow-hotkey".into())
             .spawn(move || {
                 let tid = unsafe { GetCurrentThreadId() };
+                let mut msg = MSG::default();
+                unsafe {
+                    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                }
                 let mod_flags = |sc: &KeyboardShortcut| -> HOT_KEY_MODIFIERS {
                     let mut flags = MOD_NOREPEAT.0;
                     for m in &sc.modifiers {
@@ -340,48 +348,27 @@ impl WindowsGlobalShortcut {
                     HOT_KEY_MODIFIERS(flags)
                 };
 
-                let ok_primary = unsafe {
-                    RegisterHotKey(None, PRIMARY_ID, mod_flags(&primary), primary.key.win_vk())
-                        .is_ok()
+                let register = |id, shortcut: &KeyboardShortcut| unsafe {
+                    RegisterHotKey(None, id, mod_flags(shortcut), shortcut.key.win_vk()).is_ok()
                 };
-                let ok_cancel = unsafe {
-                    RegisterHotKey(None, CANCEL_ID, mod_flags(&cancel), cancel.key.win_vk()).is_ok()
+                let mut ok_primary = register(PRIMARY_ID, &primary);
+                let mut ok_cancel = register(CANCEL_ID, &cancel);
+                let mut timer = if ok_primary && ok_cancel {
+                    0
+                } else {
+                    unsafe { SetTimer(None, 0, 2000, None) }
                 };
+                let _ = ready_tx.send((
+                    tid,
+                    shortcut_status(&primary, &cancel, ok_primary, ok_cancel),
+                ));
 
-                let mut active = Vec::new();
-                let mut failed = Vec::new();
-                if ok_primary {
-                    active.push(primary.label());
-                } else {
-                    failed.push(primary.label());
-                }
-                if ok_cancel {
-                    active.push(cancel.label());
-                } else {
-                    failed.push(cancel.label());
-                }
-
-                let mut status = if active.is_empty() {
-                    "Sin atajos".to_string()
-                } else {
-                    active.join(" / ")
-                };
-                if !failed.is_empty() {
-                    status.push_str(" · no disponible: ");
-                    status.push_str(&failed.join(", "));
-                } else {
-                    status.push_str(" activo");
-                }
-
-                let _ = ready_tx.send((tid, status));
-
-                if !ok_primary && !ok_cancel {
+                if !ok_primary && !ok_cancel && timer == 0 {
                     return;
                 }
 
-                let mut msg = MSG::default();
                 unsafe {
-                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                         if msg.message == WM_HOTKEY {
                             match msg.wParam.0 as i32 {
                                 PRIMARY_ID => {
@@ -392,7 +379,24 @@ impl WindowsGlobalShortcut {
                                 }
                                 _ => {}
                             }
+                        } else if msg.message == WM_TIMER && timer != 0 && msg.wParam.0 == timer {
+                            let previous = (ok_primary, ok_cancel);
+                            ok_primary = ok_primary || register(PRIMARY_ID, &primary);
+                            ok_cancel = ok_cancel || register(CANCEL_ID, &cancel);
+                            if (ok_primary, ok_cancel) != previous {
+                                let _ = sender.send(HotkeySignal::StatusChanged {
+                                    thread_id: tid,
+                                    status: shortcut_status(&primary, &cancel, ok_primary, ok_cancel),
+                                });
+                            }
+                            if ok_primary && ok_cancel {
+                                let _ = KillTimer(None, timer);
+                                timer = 0;
+                            }
                         }
+                    }
+                    if timer != 0 {
+                        let _ = KillTimer(None, timer);
                     }
                     if ok_primary {
                         let _ = UnregisterHotKey(None, PRIMARY_ID);
@@ -413,6 +417,40 @@ impl WindowsGlobalShortcut {
             thread_id,
             status,
         }
+    }
+
+    pub fn update_status(&mut self, thread_id: u32, status: String) {
+        if self.thread_id == thread_id {
+            self.status = status;
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn shortcut_status(
+    primary: &KeyboardShortcut,
+    cancel: &KeyboardShortcut,
+    primary_registered: bool,
+    cancel_registered: bool,
+) -> String {
+    let mut active = Vec::new();
+    let mut unavailable = Vec::new();
+    for (shortcut, registered) in [(primary, primary_registered), (cancel, cancel_registered)] {
+        if registered {
+            active.push(shortcut.label());
+        } else {
+            unavailable.push(shortcut.label());
+        }
+    }
+    if unavailable.is_empty() {
+        format!("{} activo", active.join(" / "))
+    } else {
+        let active = if active.is_empty() {
+            "Sin atajos".into()
+        } else {
+            active.join(" / ")
+        };
+        format!("{active} · no disponible: {}", unavailable.join(", "))
     }
 }
 
@@ -469,7 +507,7 @@ impl DesktopTextInjector {
             let mut buf = [0u16; 256];
             let len = GetWindowTextW(hwnd, &mut buf);
             let title = String::from_utf16_lossy(&buf[..len as usize]);
-            if title != "LyraFlow" {
+            if title != "LyraFlow" && title != "LyraFlow (Dev)" {
                 self.target_hwnd = hwnd.0 as isize;
             }
         }
@@ -565,6 +603,9 @@ fn set_windows_clipboard_text(text: &str) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 pub fn set_auto_start_enabled(enabled: bool) {
+    if crate::platform::single_instance::is_dev_mode() {
+        return;
+    }
     use windows::Win32::System::Registry::{
         HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
         RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
@@ -646,7 +687,7 @@ pub fn apply_titlebar_icon() {
 
     static TITLEBAR_HICON: OnceLock<isize> = OnceLock::new();
     let hicon_raw = *TITLEBAR_HICON.get_or_init(|| {
-        const BADGE_PNG: &[u8] = include_bytes!("../assets/branding/titlebar-icon-badge.png");
+        const BADGE_PNG: &[u8] = include_bytes!("../../assets/branding/titlebar-icon-badge.png");
         unsafe {
             let cx = GetSystemMetrics(SM_CXSMICON).max(16);
             let cy = GetSystemMetrics(SM_CYSMICON).max(16);
@@ -701,9 +742,197 @@ pub fn apply_titlebar_icon() {
 #[cfg(not(target_os = "windows"))]
 pub fn apply_titlebar_icon() {}
 
+#[cfg(target_os = "windows")]
+pub fn window_hwnd(window: &gpui::Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        return win32.hwnd.get();
+    }
+    0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn window_hwnd(_window: &gpui::Window) -> isize {
+    0
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_window_visible(hwnd: isize, visible: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindowVisible, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    };
+    let handle = HWND(hwnd as _);
+    unsafe {
+        if visible {
+            if IsIconic(handle).as_bool() {
+                let _ = ShowWindow(handle, SW_RESTORE);
+            }
+            if !IsWindowVisible(handle).as_bool() {
+                let _ = ShowWindow(handle, SW_SHOW);
+            }
+            let _ = SetForegroundWindow(handle);
+        } else {
+            let _ = ShowWindow(handle, SW_HIDE);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_window_visible(_hwnd: isize, _visible: bool) {}
+
+#[cfg(target_os = "windows")]
+unsafe fn uxtheme_proc(ordinal: u16) -> windows::Win32::Foundation::FARPROC {
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::{PCSTR, w};
+
+    static HUXTHEME: OnceLock<isize> = OnceLock::new();
+    let module = *HUXTHEME.get_or_init(|| unsafe {
+        LoadLibraryW(w!("uxtheme.dll"))
+            .map(|h| h.0 as isize)
+            .unwrap_or(0)
+    });
+    if module == 0 {
+        return None;
+    }
+    unsafe { GetProcAddress(HMODULE(module as _), PCSTR::from_raw(ordinal as usize as *const u8)) }
+}
+
+#[cfg(target_os = "windows")]
+pub fn enable_native_dark_menus(hwnd: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::core::BOOL;
+
+    unsafe {
+        // SetPreferredAppMode(AllowDark = 1) permite que los menús emergentes de la bandeja sigan el tema de Windows 11.
+        if let Some(proc_ptr) = uxtheme_proc(135) {
+            let set_preferred_app_mode: unsafe extern "system" fn(i32) -> i32 =
+                std::mem::transmute(proc_ptr);
+            let _ = set_preferred_app_mode(1);
+        }
+        if hwnd != 0
+            && let Some(proc_ptr) = uxtheme_proc(133)
+        {
+            let allow_dark_mode_for_window: unsafe extern "system" fn(HWND, BOOL) -> BOOL =
+                std::mem::transmute(proc_ptr);
+            let _ = allow_dark_mode_for_window(HWND(hwnd as _), BOOL(1));
+        }
+        flush_native_menu_themes();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn enable_native_dark_menus(_hwnd: isize) {}
+
+#[cfg(target_os = "windows")]
+pub fn flush_native_menu_themes() {
+    unsafe {
+        if let Some(proc_ptr) = uxtheme_proc(136) {
+            let flush_menu_themes: unsafe extern "system" fn() = std::mem::transmute(proc_ptr);
+            flush_menu_themes();
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn flush_native_menu_themes() {}
+
+#[cfg(target_os = "windows")]
+pub fn apply_window_dark_mode(hwnd: isize, dark: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const i32,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1: u32 = 19;
+    let enabled: i32 = if dark { 1 } else { 0 };
+    unsafe {
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &enabled,
+            std::mem::size_of::<i32>() as u32,
+        ) != 0
+        {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1,
+                &enabled,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_window_dark_mode(_hwnd: isize, _dark: bool) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn global_shortcut_recovers_when_windows_releases_the_combination() {
+        use std::{sync::mpsc, time::Duration};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
+        };
+
+        let shortcut = |key| KeyboardShortcut {
+            modifiers: [
+                ShortcutModifier::Control,
+                ShortcutModifier::Alt,
+                ShortcutModifier::Shift,
+            ]
+            .into_iter()
+            .collect(),
+            key,
+        };
+        let modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
+        let primary = [ShortcutKey::F8, ShortcutKey::F9, ShortcutKey::F10]
+            .into_iter()
+            .find(|key| unsafe { RegisterHotKey(None, 1, modifiers, key.win_vk()).is_ok() })
+            .map(shortcut)
+            .expect("atajo de prueba libre");
+        let (sender, receiver) = mpsc::channel();
+        let mut global =
+            WindowsGlobalShortcut::start(primary.clone(), shortcut(ShortcutKey::F11), sender);
+        let initial_status = global.status.clone();
+        unsafe { UnregisterHotKey(None, 1) }.unwrap();
+        assert!(initial_status.contains(&format!("no disponible: {}", primary.label())));
+
+        let signal = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("recuperación del atajo");
+        let HotkeySignal::StatusChanged { thread_id, status } = signal else {
+            panic!("Se esperaba el estado actualizado del atajo");
+        };
+        global.update_status(thread_id, status);
+        assert!(global.status.starts_with(&primary.label()));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn native_dark_menu_helpers_do_not_panic() {
+        enable_native_dark_menus(0);
+        flush_native_menu_themes();
+    }
 
     #[test]
     fn shortcuts_format_validate_and_detect_conflicts() {

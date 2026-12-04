@@ -1,6 +1,6 @@
 //! Almacenamiento cifrado de claves API por proveedor (DPAPI en Windows).
 
-use crate::preferences::AiProvider;
+use crate::platform::preferences::AiProvider;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,7 +32,8 @@ fn secrets_path_for(win_name: &str, unix_name: &str) -> Option<PathBuf> {
 }
 
 fn secrets_path() -> Option<PathBuf> {
-    secrets_path_for("LyraFlow", "lyraflow")
+    let (win_name, unix_name) = crate::platform::single_instance::data_dir_names();
+    secrets_path_for(win_name, unix_name)
 }
 
 fn legacy_secrets_path() -> Option<PathBuf> {
@@ -58,9 +59,13 @@ pub fn load_api_key(provider: AiProvider) -> String {
     if !stored.trim().is_empty() {
         return stored;
     }
-    let legacy = legacy_secrets_path()
-        .map(|path| load_api_key_from(&path, provider))
-        .unwrap_or_default();
+    let legacy = if !crate::platform::single_instance::is_dev_mode() {
+        legacy_secrets_path()
+            .map(|path| load_api_key_from(&path, provider))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     if !legacy.trim().is_empty() {
         legacy
     } else {

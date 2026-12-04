@@ -1,0 +1,1 @@
+Extrae y transcribe fielmente todo el texto visible en esta imagen (reconocimiento OCR), o describe con claridad y precisión el contenido si no contiene texto visible. Devuelve únicamente el resultado final limpio, estructurado y sin comentarios adicionales.

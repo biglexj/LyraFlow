@@ -11,7 +11,7 @@
 
 /// Copia de los tokens empaquetada con la compilación.
 #[cfg_attr(not(test), allow(dead_code))]
-const VENDORED_TOKENS: &str = include_str!("../assets/tokens/biglex-app-base.json");
+const VENDORED_TOKENS: &str = include_str!("../../assets/tokens/biglex-app-base.json");
 
 /// Versión de la paleta declarada por la copia de tokens empaquetada.
 #[cfg_attr(not(test), allow(dead_code))]

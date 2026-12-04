@@ -1,7 +1,7 @@
 //! Coordinador de estado de dictado, reintentos, cuota agotada y respaldo con Whisper.
 
-use crate::preferences::{AiProvider, WhisperLanguage};
-use crate::providers::{
+use crate::platform::preferences::{AiProvider, WhisperLanguage};
+use crate::features::providers::{
     self, ProviderError, TranscriptionRequest, TranscriptionResult, WhisperModel,
 };
 use std::{
@@ -33,6 +33,7 @@ pub enum DictationState {
         refined_text: String,
         provider: String,
         elapsed_millis: u64,
+        history_id: Option<String>,
     },
     Failed(String),
 }
